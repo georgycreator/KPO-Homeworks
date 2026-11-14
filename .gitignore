@@ -1,0 +1,28 @@
+﻿# Java build artifacts
+**/target/
+**/build/
+**/out/
+*.class
+
+# Local application data
+**/data/
+**/exports/
+
+# IDE
+**/.idea/
+**/.vscode/
+**/.settings/
+**/.project
+**/.classpath
+
+# Gradle
+**/.gradle/
+
+# Logs and temporary files
+*.log
+*.tmp
+
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini
