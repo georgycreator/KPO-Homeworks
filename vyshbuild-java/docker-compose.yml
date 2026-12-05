@@ -1,0 +1,81 @@
+# Java 21, без Maven и внешних библиотек. Запуск: docker compose up --build -d
+services:
+  file-store:
+    build:
+      context: .
+      dockerfile: file-store/Dockerfile
+    mem_limit: 256m
+    environment:
+      PORT: "8081"
+      DATA_DIR: /data
+      MAX_FILE_MB: "20"
+    volumes:
+      - store-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c '</dev/tcp/127.0.0.1/8081'"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  file-analysis:
+    build:
+      context: .
+      dockerfile: file-analysis/Dockerfile
+    mem_limit: 512m
+    environment:
+      PORT: "8082"
+      DATA_DIR: /data
+      STORE_URL: http://file-store:8081
+      STORE_CONNECT_TIMEOUT: "2"
+      STORE_READ_TIMEOUT: "10"
+    volumes:
+      - analysis-data:/data
+    depends_on:
+      file-store:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c '</dev/tcp/127.0.0.1/8082'"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  gateway:
+    build:
+      context: .
+      dockerfile: gateway/Dockerfile
+    mem_limit: 256m
+    environment:
+      PORT: "8080"
+      DATA_DIR: /data
+      WEB_DIR: /app/web
+      OPENAPI_PATH: /app/openapi.yaml
+      STORE_URL: http://file-store:8081
+      ANALYSIS_URL: http://file-analysis:8082
+      MAX_UPLOAD_MB: "20"
+      CONNECT_TIMEOUT: "2"
+      STORE_READ_TIMEOUT: "10"
+      ANALYSIS_READ_TIMEOUT: "20"
+      BREAKER_THRESHOLD: "3"
+      BREAKER_COOLDOWN_SEC: "10"
+    volumes:
+      - gateway-data:/data
+    ports:
+      - "8080:8080"
+    depends_on:
+      file-store:
+        condition: service_healthy
+      file-analysis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c '</dev/tcp/127.0.0.1/8080'"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  store-data:
+  analysis-data:
+  gateway-data:

@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>ВышBuild — проверка сдач</title>
+  <style>
+    :root{--bg:#f6f7f9;--surface:#fff;--text:#1b2430;--muted:#667085;--line:#e4e7ec;--ok:#0e9f6e;--bad:#d92d20;--accent:#0f766e}
+    *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+    main{max-width:760px;margin:0 auto;padding:36px 18px 60px}h1{font-size:28px;margin:0}.muted{color:var(--muted)}
+    .card{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:22px;margin-top:22px}
+    label{display:block;font-size:13px;color:var(--muted);margin:14px 0 5px}input[type=text],input[type=file]{width:100%;padding:11px;border:1px solid var(--line);border-radius:9px;background:var(--bg);color:var(--text);font:inherit}
+    button{margin-top:20px;padding:12px 22px;border:0;border-radius:9px;background:var(--accent);color:white;font:inherit;font-weight:650;cursor:pointer}button:disabled{opacity:.6;cursor:wait}
+    nav{margin-top:14px}nav a{margin-right:16px;color:var(--accent)}#out{display:none}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}
+    .ok{color:var(--ok)}.bad{color:var(--bad)}
+  </style>
+</head>
+<body><main>
+  <h1>ВышBuild</h1>
+  <div class="muted">«Если зелёное — можно спать». Загрузите ZIP с исходниками — получите отчёт о проверке.</div>
+  <nav><a href="/docs">Swagger UI</a><a href="/health/deps">Состояние сервисов</a><a href="/openapi.yaml">OpenAPI</a></nav>
+  <section class="card">
+    <form id="submissionForm">
+      <label for="studentId">Студент</label><input id="studentId" type="text" name="studentId" required maxlength="128" placeholder="ivanov_ii">
+      <label for="assignmentId">Задание</label><input id="assignmentId" type="text" name="assignmentId" required maxlength="64" value="hw-3" pattern="[A-Za-z0-9_.-]+">
+      <label for="file">Архив (.zip)</label><input id="file" type="file" name="file" required accept=".zip,application/zip">
+      <button id="submitButton" type="submit">Отправить на проверку</button>
+    </form>
+  </section>
+  <section id="out" class="card"><div id="message"></div><pre id="raw"></pre></section>
+</main>
+<script>
+const form=document.getElementById('submissionForm'),out=document.getElementById('out'),message=document.getElementById('message'),raw=document.getElementById('raw'),button=document.getElementById('submitButton');
+form.addEventListener('submit',async event=>{event.preventDefault();button.disabled=true;out.style.display='block';message.textContent='Загружаю и проверяю…';raw.textContent='';
+ try{const response=await fetch('/submissions',{method:'POST',body:new FormData(form)});const data=await response.json();raw.textContent=JSON.stringify(data,null,2);message.replaceChildren();
+  if(response.ok){const report=data.report;const title=document.createElement('strong');title.className=report.success?'ok':'bad';title.textContent=report.success?'✓ Билд зелёный. ':'✕ Билд красный. ';message.append(title,document.createTextNode(report.summary+' '));
+   const card=document.createElement('a');card.href=data.links.reportCard;card.textContent='Открыть карточку';message.append(card,document.createTextNode(' · '));
+   const dashboard=document.createElement('a');dashboard.href=data.links.assignmentDashboard+'?latest=true';dashboard.textContent='Сводка по заданию';message.append(dashboard);
+  }else{message.textContent='Ошибка '+response.status+': '+(data.error?.message||'Не удалось выполнить запрос');}
+ }catch(error){message.textContent='Сеть недоступна: '+error;}finally{button.disabled=false;}});
+</script></body></html>

@@ -1,0 +1,257 @@
+openapi: 3.0.3
+info:
+  title: ВышBuild API Gateway
+  version: 1.0.0
+  description: |
+    Java 21 implementation. Единая точка входа. Сдача: Gateway → File Store → File Analysis → ответ.
+    Все ошибки имеют единый формат `{error:{code,message,service?,details?}, requestId}`.
+    Проверка проекта эвристическая: Java-файлы разбираются JDK Compiler API, код не исполняется.
+servers:
+  - url: http://localhost:8080
+tags:
+  - name: Submissions
+  - name: Reports
+  - name: Files
+  - name: Visualization
+  - name: Ops
+paths:
+  /submissions:
+    post:
+      tags: [Submissions]
+      summary: Сдать работу (сохранить файл и синхронно проанализировать)
+      description: >
+        HTTP 201 возвращается и для «красного» билда — сдача принята, это бизнес-результат.
+        Поле `report.success` показывает итог проверки.
+
+
+        **Повтор после потери ответа.** Передайте заголовок `Idempotency-Key` (UUID, один на логическую сдачу):
+        повтор с тем же ключом, студентом, заданием, именем файла и SHA-256 содержимого вернёт `200` и прежний результат (`Idempotent-Replay: true`), без нового файла и новой попытки.
+        Тот же ключ с другим студентом, заданием, именем или содержимым файла → `409`. Без ключа каждый запрос — новая попытка.
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [studentId, assignmentId, file]
+              properties:
+                studentId: {type: string, maxLength: 128, example: ivanov_ii}
+                assignmentId: {type: string, pattern: '^[A-Za-z0-9_.-]{1,64}$', example: hw-3}
+                file: {type: string, format: binary, description: zip-архив с исходниками}
+      responses:
+        '201':
+          description: Сдача принята, отчёт сформирован
+          headers:
+            Location: {schema: {type: string}, description: 'URL созданной сдачи (/submissions/{id})'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SubmissionResult'}
+        '200':
+          description: Повтор с тем же Idempotency-Key — прежний результат
+          headers:
+            Idempotent-Replay: {schema: {type: string, enum: ['true']}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SubmissionResult'}
+        '409': {$ref: '#/components/responses/Error'}
+        '413': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+        '502': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Error'}
+        '504': {$ref: '#/components/responses/Error'}
+  /submissions/{submissionId}:
+    get:
+      tags: [Submissions]
+      summary: Сдача и её отчёт
+      parameters: [{$ref: '#/components/parameters/SubmissionId'}]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  submissionId: {type: string}
+                  report: {$ref: '#/components/schemas/Report'}
+                  links: {type: object, additionalProperties: {type: string}}
+        '404': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Error'}
+  /reports/{reportId}:
+    get:
+      tags: [Reports]
+      summary: Отчёт по id
+      parameters: [{name: reportId, in: path, required: true, schema: {type: string}}]
+      responses:
+        '200':
+          description: OK
+          content: {application/json: {schema: {$ref: '#/components/schemas/Report'}}}
+        '404': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Error'}
+  /assignments/{assignmentId}/reports:
+    get:
+      tags: [Reports]
+      summary: Аналитика по заданию (для преподавателя)
+      parameters:
+        - {name: assignmentId, in: path, required: true, schema: {type: string}, example: hw-3}
+        - {name: latest, in: query, schema: {type: boolean, default: false}, description: Только последняя попытка каждого студента}
+        - {name: studentId, in: query, schema: {type: string}}
+        - {name: status, in: query, schema: {type: string, enum: [SUCCESS, FAILED]}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 1000, default: 200}}
+        - {name: offset, in: query, schema: {type: integer, minimum: 0, default: 0}}
+        - {name: details, in: query, schema: {type: boolean, default: true}, description: "false — без списка проверок (checks)"}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  assignmentId: {type: string}
+                  latestOnly: {type: boolean}
+                  summary:
+                    type: object
+                    properties:
+                      total: {type: integer}
+                      successful: {type: integer}
+                      failed: {type: integer}
+                      students: {type: integer}
+                      averageScore: {type: number}
+                    description: Считается по ВСЕМ записям фильтра, а не по странице
+                  page:
+                    type: object
+                    properties:
+                      limit: {type: integer}
+                      offset: {type: integer}
+                      returned: {type: integer}
+                  reports:
+                    type: array
+                    items: {$ref: '#/components/schemas/Report'}
+        '400': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Error'}
+  /files/{fileId}:
+    get:
+      tags: [Files]
+      summary: Скачать сохранённый артефакт
+      parameters: [{$ref: '#/components/parameters/FileId'}]
+      responses:
+        '200': {description: Бинарное содержимое, content: {application/octet-stream: {schema: {type: string, format: binary}}}}
+        '404': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Error'}
+  /files/{fileId}/meta:
+    get:
+      tags: [Files]
+      summary: Метаданные файла
+      parameters: [{$ref: '#/components/parameters/FileId'}]
+      responses:
+        '200': {description: OK}
+        '404': {$ref: '#/components/responses/Error'}
+  /reports/{reportId}/card:
+    get:
+      tags: [Visualization]
+      summary: HTML-карточка билда с логом проверок
+      parameters: [{name: reportId, in: path, required: true, schema: {type: string}}]
+      responses:
+        '200': {description: HTML, content: {text/html: {schema: {type: string}}}}
+  /assignments/{assignmentId}/dashboard:
+    get:
+      tags: [Visualization]
+      summary: HTML-дашборд по заданию
+      parameters:
+        - {name: assignmentId, in: path, required: true, schema: {type: string}}
+        - {name: latest, in: query, schema: {type: boolean}}
+      responses:
+        '200': {description: HTML, content: {text/html: {schema: {type: string}}}}
+  /health:
+    get:
+      tags: [Ops]
+      summary: Liveness gateway (+ состояние circuit breaker'ов)
+      responses: {'200': {description: UP}}
+  /health/deps:
+    get:
+      tags: [Ops]
+      summary: Состояние зависимостей
+      responses:
+        '200': {description: Все сервисы UP}
+        '503': {description: Есть недоступные сервисы}
+components:
+  parameters:
+    SubmissionId: {name: submissionId, in: path, required: true, schema: {type: string, format: uuid}}
+    FileId: {name: fileId, in: path, required: true, schema: {type: string, format: uuid}}
+  responses:
+    Error:
+      description: Ошибка. При 503 передаётся заголовок Retry-After (секунды).
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example:
+            error:
+              code: SERVICE_UNAVAILABLE
+              message: Сервис file-analysis недоступен
+              service: file-analysis
+              details: {stage: analysis, submissionId: 6f1c..., fileSaved: true, fileId: 6f1c..., hint: "Файл находится в долговечном журнале компенсации и будет проверен после восстановления сервисов"}
+            requestId: 0b8a...
+  schemas:
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code: {type: string}
+            message: {type: string}
+            service: {type: string}
+            details: {type: object}
+        requestId: {type: string}
+    Check:
+      type: object
+      properties:
+        id: {type: string, example: ENTRY_POINT}
+        title: {type: string}
+        severity: {type: string, enum: [error, warning]}
+        status: {type: string, enum: [PASSED, FAILED, WARNING, SKIPPED]}
+        detail: {type: string}
+    Report:
+      type: object
+      properties:
+        reportId: {type: string}
+        submissionId: {type: string}
+        studentId: {type: string}
+        assignmentId: {type: string}
+        attempt: {type: integer}
+        fileId: {type: string}
+        filename: {type: string}
+        fileSize: {type: integer}
+        submittedAt: {type: string, format: date-time}
+        analyzedAt: {type: string, format: date-time}
+        status: {type: string, enum: [SUCCESS, FAILED]}
+        success: {type: boolean}
+        score: {type: integer, minimum: 0, maximum: 100}
+        stack: {type: string, nullable: true}
+        durationMs: {type: integer}
+        summary: {type: string}
+        stats: {type: object}
+        checks: {type: array, items: {$ref: '#/components/schemas/Check'}}
+    SubmissionResult:
+      type: object
+      properties:
+        submissionId: {type: string}
+        studentId: {type: string}
+        assignmentId: {type: string}
+        submittedAt: {type: string}
+        attempt: {type: integer}
+        file:
+          type: object
+          properties:
+            fileId: {type: string}
+            filename: {type: string}
+            size: {type: integer}
+            sha256: {type: string, description: SHA-256 исходного ZIP-архива}
+        report: {$ref: '#/components/schemas/Report'}
+        links: {type: object, additionalProperties: {type: string}}
